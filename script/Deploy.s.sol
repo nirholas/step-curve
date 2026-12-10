@@ -20,7 +20,7 @@ import {StepCurveHook} from "src/hooks/StepCurveHook.sol";
  *
  * The address is not the same on every chain, because the hook takes its `PoolManager` as a constructor argument
  * and that changes the init code. What is guaranteed is that the address is a pure function of (source, compiler
- * settings, chain).
+ * settings, chain, terms).
  *
  * Usage:
  *
@@ -30,40 +30,54 @@ import {StepCurveHook} from "src/hooks/StepCurveHook.sol";
  * Salt mining is a view loop that never reaches the chain, but it does consume script gas; some chains need
  * `--gas-limit 30000000000` or it fails with `EvmError: OutOfGas` inside the miner.
  *
- * Requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`). Re-running is safe: a hook already
+ * Requires `START_PRICE_X96`, `STEP_X96`, `MIN_PRICE_X96`, `STEP_SIZE`, `SWAP_FEE_BPS`, `SHARE_NAME` and `SHARE_SYMBOL`
+ * in the environment: the ladder and the share token are constructor arguments that cannot change afterwards. See
+ * `.env.example` for the values the tests use.
+ *
+ * Also requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`). Re-running is safe: a hook already
  * deployed at its mined address is reported and skipped rather than redeployed.
  */
 contract DeployStepCurve is Script {
     uint160 internal constant FLAGS = uint160(Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG);
 
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _startPriceX96;
+    /// @notice The ladder and share token the hook is constructed with. All of it is fixed at deployment.
+    struct Terms {
+        uint256 startPriceX96;
+        uint256 stepX96;
+        uint256 minPriceX96;
+        uint256 stepSize;
+        uint256 swapFeeBps;
+        string shareName;
+        string shareSymbol;
+    }
 
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _stepX96;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _minPriceX96;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _stepSize;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _swapFeeBps;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    string public shareName;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    string public shareSymbol;
-
+    /// @notice Reads the pool's terms from the environment: `START_PRICE_X96`, `STEP_X96`, `MIN_PRICE_X96` (Q96
+    /// prices, currency1 per currency0), `STEP_SIZE` (width of one band, in raw units of currency0), `SWAP_FEE_BPS`,
+    /// `SHARE_NAME` and `SHARE_SYMBOL`. The hook's constructor then rejects an inconsistent ladder.
+    /// @dev The ladder is part of what the pool is and cannot change after deployment, so it is deliberately supplied
+    /// by whoever deploys rather than baked into the script.
+    function termsFromEnv() public view returns (Terms memory) {
+        return Terms({
+            startPriceX96: vm.envUint("START_PRICE_X96"),
+            stepX96: vm.envUint("STEP_X96"),
+            minPriceX96: vm.envUint("MIN_PRICE_X96"),
+            stepSize: vm.envUint("STEP_SIZE"),
+            swapFeeBps: vm.envUint("SWAP_FEE_BPS"),
+            shareName: vm.envString("SHARE_NAME"),
+            shareSymbol: vm.envString("SHARE_SYMBOL")
+        });
+    }
 
     function run() external {
         IPoolManager manager = Chains.poolManager(block.chainid);
         require(address(manager) != address(0), "no Uniswap v4 PoolManager known for this chain");
 
+        Terms memory t = termsFromEnv();
+
         bytes memory creationCode = type(StepCurveHook).creationCode;
-        bytes memory constructorArgs = abi.encode(manager, _startPriceX96, _stepX96, _minPriceX96, _stepSize, _swapFeeBps, shareName, shareSymbol);
+        bytes memory constructorArgs = abi.encode(
+            manager, t.startPriceX96, t.stepX96, t.minPriceX96, t.stepSize, t.swapFeeBps, t.shareName, t.shareSymbol
+        );
 
         (address predicted, bytes32 salt) =
             HookMiner.find(Chains.CREATE2_DEPLOYER, FLAGS, creationCode, constructorArgs);
@@ -78,7 +92,9 @@ contract DeployStepCurve is Script {
         }
 
         vm.startBroadcast();
-        StepCurveHook hook = new StepCurveHook{salt: salt}(manager, _startPriceX96, _stepX96, _minPriceX96, _stepSize, _swapFeeBps, shareName, shareSymbol);
+        StepCurveHook hook = new StepCurveHook{salt: salt}(
+            manager, t.startPriceX96, t.stepX96, t.minPriceX96, t.stepSize, t.swapFeeBps, t.shareName, t.shareSymbol
+        );
         vm.stopBroadcast();
 
         require(address(hook) == predicted, "mined address did not match the deployment");
