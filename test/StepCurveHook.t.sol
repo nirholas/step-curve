@@ -280,6 +280,17 @@ contract StepCurveHookTest is ForgeTest {
         assertLt(bandPrice, bandPrice + STEP, "an outside price inside the step is above the quote the pool will fill at");
     }
 
+    function test_pastTheBottomOfTheLadderThePoolKeepsFillingAtTheFloorPrice() public {
+        // The ladder bounds the price, not the loss: once the reserve is past the last step the quote stays at
+        // `minPriceX96` and the pool keeps buying currency0 at it until its currency1 is gone, however far the
+        // outside price has fallen. The fine pool holds 1000 bands of currency0, far below the 150-band ladder.
+        StepCurveHook fine = _finePool();
+        assertEq(fine.currentPriceX96(), MIN_PRICE, "the reserve is past the bottom step");
+
+        uint256 gross = fine.quoteGross(true, true, 0.2e18);
+        assertEq(gross, (0.2e18 * MIN_PRICE) / Q96, "the whole swap fills at the floor price, with no slippage");
+    }
+
     function test_aProportionalDepositMovesTheQuote() public {
         // The quote is a function of the hook's currency0 reserve, not of the ratio of the two reserves, so adding
         // liquidity in exactly the pool's ratio still shifts the ladder: here 50 bands, from 1.50 to 1.00.
