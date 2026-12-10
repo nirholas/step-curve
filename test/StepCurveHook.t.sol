@@ -199,11 +199,11 @@ contract StepCurveHookTest is ForgeTest {
         hook.quote(true, true, 400e18);
     }
 
-    function test_crossingMoreBandsThanTheLimitReverts() public {
-        // A separate, finely-banded pool, because the bound only binds when the bands are small enough that the
-        // reserves do not run out first. Without the bound a large enough swap is an unbounded loop, which on a
-        // chain is a denial of service against the whole block rather than a slow transaction.
-        StepCurveHook fine = StepCurveHook(
+    /// @dev A separate, finely-banded pool, because the bound only binds when the bands are small enough that the
+    /// reserves do not run out first. 1e15 per band with 1e18 of currency0 in reserve puts the pool exactly on a band
+    /// boundary, 1000 bands down.
+    function _finePool() private returns (StepCurveHook fine) {
+        fine = StepCurveHook(
             deployHookToNamespace(
                 "src/hooks/StepCurveHook.sol:StepCurveHook",
                 Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
@@ -236,10 +236,99 @@ contract StepCurveHookTest is ForgeTest {
                 userInputSalt: bytes32(0)
             })
         );
+    }
+
+    function test_crossingMoreBandsThanTheLimitReverts() public {
+        // Without the bound a large enough swap is an unbounded loop, which on a chain is a denial of service against
+        // the whole block rather than a slow transaction.
+        StepCurveHook fine = _finePool();
 
         // 1e15 bands, so 0.5e18 of currency0 crosses 500 of them: past the 256 limit, and well inside the reserves.
         vm.expectRevert(StepCurveHook.SwapTooLarge.selector);
         fine.quote(true, true, 0.5e18);
+    }
+
+    function test_aSwapOfExactlyTheMaximumNumberOfBandsStillFills() public {
+        // `MAX_STEPS` is documented as the most bands one swap may cross, so a swap of exactly that many fills and the
+        // first one past it reverts. Each side of the ladder, and both ways of fixing the amount, walks the same loop.
+        StepCurveHook fine = _finePool();
+        uint256 max = fine.MAX_STEPS();
+        uint256 width = fine.stepSize();
+
+        assertGt(fine.quote(true, true, max * width), 0, "sell, exact input, MAX_STEPS bands");
+        assertGt(fine.quote(true, false, 1e17), 0, "sell, exact output, well inside the limit");
+        assertGt(fine.quote(false, true, 1e17), 0, "buy, exact input, well inside the limit");
+        assertGt(fine.quote(false, false, max * width), 0, "buy, exact output, MAX_STEPS bands");
+
+        vm.expectRevert(StepCurveHook.SwapTooLarge.selector);
+        fine.quote(true, true, (max + 1) * width);
+        vm.expectRevert(StepCurveHook.SwapTooLarge.selector);
+        fine.quote(false, false, (max + 1) * width);
+    }
+
+    function test_anExternalMoveSmallerThanOneStepIsStillTradeableAtTheBandQuote() public view {
+        // The pool sits on a band boundary, so a buy draws on the band just below at that band's price. The whole band
+        // is sold at that one price, so an outside price anywhere between it and the next band's price (less than one
+        // step away) can still be traded against, for up to a full band of inventory. The ladder does not make small
+        // moves untradeable; it makes the trade a fixed-size, fixed-price one.
+        uint256 bandPrice = hook.priceAt(50e18 - 1);
+        assertEq(bandPrice, START_PRICE - 49 * STEP, "the band below the boundary");
+
+        uint256 wholeBand = hook.quoteGross(false, false, 1e18);
+        assertEq(wholeBand, (1e18 * bandPrice + Q96 - 1) / Q96, "a whole band costs exactly its quote, no more");
+        assertApproxEqAbs(hook.quoteGross(false, false, 0.5e18) * 2, wholeBand, 2, "and half of it costs half, give or take rounding");
+        assertLt(bandPrice, bandPrice + STEP, "an outside price inside the step is above the quote the pool will fill at");
+    }
+
+    function test_aProportionalDepositMovesTheQuote() public {
+        // The quote is a function of the hook's currency0 reserve, not of the ratio of the two reserves, so adding
+        // liquidity in exactly the pool's ratio still shifts the ladder: here 50 bands, from 1.50 to 1.00.
+        uint256 priceBefore = hook.currentPriceX96();
+        _addLiquidity(50e18, 100e18);
+        assertEq(priceBefore, START_PRICE - 50 * STEP);
+        assertEq(hook.currentPriceX96(), START_PRICE - 100 * STEP, "a proportional deposit moves the quote");
+    }
+
+    /// @notice Pins a known limitation so it cannot change unnoticed. Because a deposit moves the quote, a provider can
+    /// add liquidity, buy currency0 at the lowered ladder and withdraw in one transaction. The value comes out of the
+    /// providers already in the pool. If the ladder is ever anchored to swaps instead of to the reserve, this test
+    /// should flip to asserting the profit is zero.
+    function test_knownLimitation_aDepositBuyWithdrawRoundTripTakesValueFromExistingProviders() public {
+        address attacker = address(0xA11CE);
+        IERC20 token0 = IERC20(Currency.unwrap(currency0));
+        IERC20 token1 = IERC20(Currency.unwrap(currency1));
+        token0.transfer(attacker, 100e18);
+        token1.transfer(attacker, 200e18);
+
+        uint256 quoteBefore = hook.currentPriceX96();
+        uint256 start0 = token0.balanceOf(attacker);
+        uint256 start1 = token1.balanceOf(attacker);
+
+        vm.startPrank(attacker);
+        token0.approve(address(hook), type(uint256).max);
+        token1.approve(address(hook), type(uint256).max);
+        token0.approve(address(swapRouter), type(uint256).max);
+        token1.approve(address(swapRouter), type(uint256).max);
+        _addLiquidity(50e18, 100e18);
+        swap(poolKey, false, 49e18, ZERO_BYTES);
+        hook.removeLiquidity(
+            BaseCustomAccounting.RemoveLiquidityParams({
+                liquidity: hook.balanceOf(attacker),
+                amount0Min: 0,
+                amount1Min: 0,
+                deadline: block.timestamp + 1,
+                tickLower: 0,
+                tickUpper: 0,
+                userInputSalt: bytes32(0)
+            })
+        );
+        vm.stopPrank();
+
+        int256 gained0 = int256(token0.balanceOf(attacker)) - int256(start0);
+        int256 gained1 = int256(token1.balanceOf(attacker)) - int256(start1);
+        // Value the result at the quote the pool showed before the round trip.
+        int256 value = (gained0 * int256(quoteBefore)) / int256(Q96) + gained1;
+        assertGt(value, 0, "the round trip is profitable, at the expense of the providers already in the pool");
     }
 
     function testFuzz_sellingThenBuyingBackNeverProfits(uint96 size) public view {

@@ -203,6 +203,9 @@ contract StepCurveHook is ForgeCurveHook {
                 remaining -= bandOut;
             }
         }
+        // The loop exits after its last permitted band without looking at what that band did, so a swap that
+        // finishes exactly on the last one is a fill, not an overflow.
+        if (remaining == 0) return accumulated;
         revert SwapTooLarge();
     }
 
@@ -248,6 +251,9 @@ contract StepCurveHook is ForgeCurveHook {
                 remaining -= take;
             }
         }
+        // The loop exits after its last permitted band without looking at what that band did, so a swap that
+        // finishes exactly on the last one is a fill, not an overflow.
+        if (remaining == 0) return accumulated;
         revert SwapTooLarge();
     }
 
