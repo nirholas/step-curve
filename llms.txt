@@ -1,12 +1,13 @@
 # step-curve
 
-> A pool whose price moves in discrete steps instead of continuously, so there is no infinitesimal arbitrage to take and a quote holds still long enough to be worth quoting.
+> StepCurve is a Uniswap v4 custom-curve hook that replaces the pool's swap maths with a ladder of fixed-price bands of currency0 inventory: the quote is constant inside a band, falls by a fixed step when a band is crossed, and each band fills at its own price with no slippage.
 
 step-curve is an open-source repository by nirholas, part of the three.ws ecosystem.
 
 ## Docs
 
 - [README](https://github.com/nirholas/step-curve/blob/HEAD/README.md): install, usage and reference
+- [FAQ](https://github.com/nirholas/step-curve/blob/HEAD/README.md#faq)
 - [How it works](https://github.com/nirholas/step-curve/blob/HEAD/README.md#how-it-works)
 - [Prior art](https://github.com/nirholas/step-curve/blob/HEAD/README.md#prior-art)
 - [Where it does not help](https://github.com/nirholas/step-curve/blob/HEAD/README.md#where-it-does-not-help)

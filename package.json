@@ -2,7 +2,7 @@
   "name": "step-curve",
   "version": "1.0.0",
   "private": true,
-  "description": "A pool whose price moves in discrete steps instead of continuously, so there is no infinitesimal arbitrage to take and a quote holds still long enough to be worth quoting.",
+  "description": "A Uniswap v4 custom-curve hook that quotes swaps from a ladder of fixed-price bands of currency0 inventory, constant-sum inside a band and stepping down between bands. Unaudited.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -13,14 +13,15 @@
     "uniswap",
     "uniswap-v4",
     "uniswap-hooks",
+    "uniswap-v4-hooks",
+    "solidity",
+    "foundry",
     "defi",
     "amm",
-    "solidity",
-    "curve",
     "custom-curve",
+    "constant-sum",
     "discrete-pricing",
-    "mev",
-    "oracle-free"
+    "liquidity-provision"
   ],
   "scripts": {
     "build": "node web/build.mjs",

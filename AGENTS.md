@@ -4,7 +4,7 @@ Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and ot
 
 ## What this repository is
 
-A pool whose price moves in discrete steps instead of continuously, so there is no infinitesimal arbitrage to take and a quote holds still long enough to be worth quoting.
+StepCurve is a Uniswap v4 custom-curve hook that replaces the pool's swap maths with a ladder of fixed-price bands of currency0 inventory: the quote is constant inside a band, falls by a fixed step when a band is crossed, and each band fills at its own price with no slippage.
 
 - Homepage: https://step-curve.pages.dev
 - Source: https://github.com/nirholas/step-curve
@@ -13,32 +13,38 @@ A pool whose price moves in discrete steps instead of continuously, so there is 
 
 ## Repository layout
 
-- `broadcast/`
-- `docs/`
-- `lib/`
-- `script/`
-- `src/`
-- `test/`
-- `web/`
-- `README.md`
-- `LICENSE`
-- `package.json`
-
-Tests live in `test/`. Add or update a test next to the code you change.
+- `src/hooks/StepCurveHook.sol`: the hook (callbacks `beforeInitialize`, `beforeAddLiquidity`, `beforeRemoveLiquidity`, `beforeSwap`, `beforeSwapReturnsDelta`; mask `0x2a88`). Constructor takes the `PoolManager` and the ladder.
+- `src/base/ForgeCurveHook.sol`: OpenZeppelin `BaseCustomCurve` plus the ERC-20 liquidity share and metadata. `src/base/ForgeMetadata.sol`: on-chain `IHookMetadata`.
+- `src/libraries/Chains.sol`, `src/interfaces/IHookMetadata.sol`: PoolManager address book and the metadata interface. `src/demo/`: faucet tokens and a router for the local demo.
+- `test/StepCurveHook.t.sol` (hook tests, including a fuzz test) and `test/DeployScript.t.sol` (the deploy script's environment parsing).
+- `script/Deploy.s.sol`: mines a CREATE2 salt and deploys, reading the ladder from the environment (`.env.example`). `script/DeployLocal.s.sol`: local anvil demo.
+- `hook.json`: generated manifest that `specURI()` points at. `web/`: the static site (`node web/build.mjs`, output in the gitignored `web/dist`). `docs/`: deploying and integrating notes.
+- `lib/`: git submodules (forge-std, v4-core, v4-periphery, uniswap-hooks, openzeppelin-contracts, prb-math, solmate).
 
 ## Setup
 
 ```bash
-npm install
+git clone --recurse-submodules https://github.com/nirholas/step-curve
+cd step-curve
 ```
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| build | `npm run build` |
+| build | `forge build` |
+| test | `forge test` |
+| build the site | `node web/build.mjs` |
 
-Run the test and lint commands above before you consider a change finished. If a command fails on code you did not touch, say so in your report instead of silently skipping it.
+There is no npm install step: `package.json` only holds metadata and script aliases.
+
+## Rules for this repo
+
+- The hook has no owner and no admin function. Do not add one.
+- The hook holds funds (reserves as ERC-6909 claims). Any change to the quote or to share accounting needs a test against a real `PoolManager`.
+- The quote is a function of the currency0 reserve, so a deposit moves it. `test_knownLimitation_aDepositBuyWithdrawRoundTripTakesValueFromExistingProviders` pins that; if you change the design, flip the test.
+- Compute the address mask from the permissions (`0x2a88`) and keep `script/Deploy.s.sol` `FLAGS` equal to it.
+- `hook.json` is generated from the contract NatSpec. Keep the two in step, and never claim a deployment: `deployments` is empty.
 
 ## Conventions
 
