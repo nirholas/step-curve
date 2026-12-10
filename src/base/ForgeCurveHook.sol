@@ -5,6 +5,7 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {BaseHook} from "uniswap-hooks/base/BaseHook.sol";
 import {BaseCustomCurve} from "uniswap-hooks/base/BaseCustomCurve.sol";
 
@@ -82,7 +83,12 @@ abstract contract ForgeCurveHook is BaseCustomCurve, ForgeMetadata, ERC20 {
      * @dev Shares to mint for a deposit, and the amounts actually taken.
      *
      * Later deposits are trimmed to the reserve ratio rather than reverting on a mismatch, so a provider who supplies
-     * slightly the wrong proportion gets a smaller position instead of a failed transaction.
+     * slightly the wrong proportion gets a smaller position instead of a failed transaction. The amounts charged round
+     * up, so a deposit always pays at least its pro-rata slice of each reserve and never dilutes existing shares.
+     *
+     * Only the very first deposit is minted from the geometric mean. A swap can empty one side of the pool, and from
+     * then on a deposit is priced against the side that is left (and takes none of the empty one), because the
+     * existing shares still own every unit of it.
      */
     function _getAmountIn(AddLiquidityParams memory params)
         internal
@@ -93,7 +99,7 @@ abstract contract ForgeCurveHook is BaseCustomCurve, ForgeMetadata, ERC20 {
         (uint256 reserve0, uint256 reserve1) = reserves();
         uint256 supply = totalSupply();
 
-        if (supply == 0 || reserve0 == 0 || reserve1 == 0) {
+        if (supply == 0) {
             amount0 = params.amount0Desired;
             amount1 = params.amount1Desired;
             uint256 minted = _sqrt(amount0 * amount1);
@@ -104,13 +110,14 @@ abstract contract ForgeCurveHook is BaseCustomCurve, ForgeMetadata, ERC20 {
         }
 
         // Take whichever side is the binding constraint, and trim the other to match the reserve ratio.
-        uint256 shares0 = (params.amount0Desired * supply) / reserve0;
-        uint256 shares1 = (params.amount1Desired * supply) / reserve1;
+        // An empty side places no constraint, since the deposit takes none of it.
+        uint256 shares0 = reserve0 == 0 ? type(uint256).max : (params.amount0Desired * supply) / reserve0;
+        uint256 shares1 = reserve1 == 0 ? type(uint256).max : (params.amount1Desired * supply) / reserve1;
         shares = shares0 < shares1 ? shares0 : shares1;
-        if (shares == 0) revert AmountTooSmall();
+        if (shares == 0 || shares == type(uint256).max) revert AmountTooSmall();
 
-        amount0 = (shares * reserve0) / supply;
-        amount1 = (shares * reserve1) / supply;
+        amount0 = Math.mulDiv(shares, reserve0, supply, Math.Rounding.Ceil);
+        amount1 = Math.mulDiv(shares, reserve1, supply, Math.Rounding.Ceil);
     }
 
     /// @dev Amounts returned for a withdrawal, pro rata across both reserves.

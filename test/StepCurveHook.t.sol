@@ -193,6 +193,42 @@ contract StepCurveHookTest is ForgeTest {
         assertEq(hook.balanceOf(address(hook)), 1_000);
     }
 
+    function test_aDepositPaysAtLeastItsProRataSliceOfEachReserve() public {
+        // Shares are minted against the deposit, so the tokens charged for them must round up. Rounding down let a
+        // deposit of 1 and 2 wei mint a share while paying 0 of currency0, diluting every existing provider.
+        (uint256 reserve0, uint256 reserve1) = hook.reserves();
+        uint256 supply = hook.totalSupply();
+        uint256 sharesBefore = hook.balanceOf(address(this));
+
+        _addLiquidity(1, 2);
+
+        uint256 minted = hook.balanceOf(address(this)) - sharesBefore;
+        (uint256 after0, uint256 after1) = hook.reserves();
+        assertEq(minted, 1, "the deposit is worth one share");
+        assertGe((after0 - reserve0) * supply, minted * reserve0, "paid less than its slice of currency0");
+        assertGe((after1 - reserve1) * supply, minted * reserve1, "paid less than its slice of currency1");
+    }
+
+    function test_emptyingOneReserveDoesNotRestartTheShareBook() public {
+        // An exact-output buy can take every unit of currency0. The next deposit must still be priced against the
+        // existing supply, not minted as if it were the first: that re-locked a second minimum and handed the
+        // depositor shares measured by sqrt(amount0 * amount1), a claim on currency1 the providers already owned.
+        swap(poolKey, false, 50e18, ZERO_BYTES);
+        (uint256 reserve0, uint256 reserve1) = hook.reserves();
+        assertEq(reserve0, 0, "the buy emptied currency0");
+
+        uint256 supply = hook.totalSupply();
+        uint256 sharesBefore = hook.balanceOf(address(this));
+        _addLiquidity(1e18, 1e18);
+
+        assertEq(hook.balanceOf(address(hook)), 1_000, "the locked minimum is minted once, ever");
+        uint256 minted = hook.balanceOf(address(this)) - sharesBefore;
+        assertEq(minted, (1e18 * supply) / reserve1, "shares are priced against the reserve that is left");
+        (uint256 after0, uint256 after1) = hook.reserves();
+        assertEq(after0, 0, "no currency0 is taken for an empty side");
+        assertGe((after1 - reserve1) * supply, minted * reserve1, "paid at least its slice of currency1");
+    }
+
     function test_aSwapBiggerThanTheReservesReverts() public {
         // The ladder refuses rather than filling partially or quoting a price it cannot honour.
         vm.expectRevert(StepCurveHook.InsufficientReserves.selector);

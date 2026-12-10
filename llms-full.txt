@@ -23,7 +23,7 @@ StepCurve is a Uniswap v4 custom-curve hook that replaces the pool's swap maths 
 | Fee | A fixed `swapFeeBps`, set at deployment, taken from the currency the trader did not specify and left in the reserves for the providers. |
 | Funds | Held. Both reserves sit at the `PoolManager` as ERC-6909 claims owned by the hook, and providers redeem them with ERC-20 shares. |
 | Pools served | Exactly one per deployed hook. |
-| Liquidity | Fungible ERC-20 shares through the hook's `addLiquidity` and `removeLiquidity`. The first deposit mints the geometric mean of what it supplied and locks 1,000 shares in the hook for good. |
+| Liquidity | Fungible ERC-20 shares through the hook's `addLiquidity` and `removeLiquidity`. The first deposit mints the geometric mean of what it supplied and locks 1,000 shares in the hook for good. Every later deposit is priced against the existing supply, pays its pro-rata slice of each reserve rounded up, and takes nothing of a side a swap has emptied. |
 | Admin | None. No owner, no pause, no upgrade path. The ladder is fixed at construction. |
 
 ## What it does not do
