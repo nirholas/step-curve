@@ -16,7 +16,7 @@ StepCurve is a Uniswap v4 custom-curve hook that replaces the pool's swap maths 
 - `src/hooks/StepCurveHook.sol`: the hook (callbacks `beforeInitialize`, `beforeAddLiquidity`, `beforeRemoveLiquidity`, `beforeSwap`, `beforeSwapReturnsDelta`; mask `0x2a88`). Constructor takes the `PoolManager` and the ladder.
 - `src/base/ForgeCurveHook.sol`: OpenZeppelin `BaseCustomCurve` plus the ERC-20 liquidity share and metadata. `src/base/ForgeMetadata.sol`: on-chain `IHookMetadata`.
 - `src/libraries/Chains.sol`, `src/interfaces/IHookMetadata.sol`: PoolManager address book and the metadata interface. `src/demo/`: faucet tokens and a router for the local demo.
-- `test/StepCurveHook.t.sol` (hook tests, including a fuzz test) and `test/DeployScript.t.sol` (the deploy script's environment parsing).
+- `test/StepCurveHook.t.sol` (hook tests, including a fuzz test), `test/StepCurveHook.invariant.t.sol` (stateful invariants: reserves match an independent ledger, claims are fully backed, shares are fully accounted for, joining or leaving never dilutes, round trips never pay, every holder can exit) and `test/DeployScript.t.sol` (the deploy script's environment parsing).
 - `script/Deploy.s.sol`: mines a CREATE2 salt and deploys, reading the ladder from the environment (`.env.example`). `script/DeployLocal.s.sol`: local anvil demo.
 - `hook.json`: generated manifest that `specURI()` points at. `web/`: the static site (`node web/build.mjs`, output in the gitignored `web/dist`). `docs/`: deploying and integrating notes.
 - `lib/`: git submodules (forge-std, v4-core, v4-periphery, uniswap-hooks, openzeppelin-contracts, prb-math, solmate).
